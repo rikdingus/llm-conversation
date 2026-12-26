@@ -10,8 +10,11 @@ from . import (
     DEFAULT_TIMEOUT,
     STREAM_TIMEOUT,
     ProviderClient,
+    ProviderConnectionError,
+    ProviderError,
     iter_sse_data,
     raise_for_status,
+    raise_for_stream_error,
 )
 
 
@@ -86,13 +89,16 @@ class OpenAICompatibleClient(ProviderClient):
         ) as resp:
             await raise_for_status(resp)
             role_sent = False
+            finished = False
             async for data in iter_sse_data(resp):
                 if data == "[DONE]":
+                    finished = True
                     break
                 try:
                     chunk = json.loads(data)
                 except json.JSONDecodeError:
                     continue
+                raise_for_stream_error(chunk)
                 if usage := chunk.get("usage"):
                     # Mistral sends usage in the final chunk.
                     yield {
@@ -115,10 +121,18 @@ class OpenAICompatibleClient(ProviderClient):
                     yield {"tool_calls": tool_calls}
                 finish_reason = choice.get("finish_reason")
                 if finish_reason:
+                    finished = True
                     if finish_reason in ("tool_calls", "function_call"):
                         yield {"finish_reason": "tool_calls"}
                         yield {"tool_calls_done": True}
                     elif finish_reason == "length":
                         yield {"finish_reason": "length"}
+                    elif finish_reason == "error":
+                        raise ProviderError("The provider stopped with an error")
                     else:
                         yield {"finish_reason": "stop"}
+            if not finished:
+                # Also stops a half-received tool call from being run.
+                raise ProviderConnectionError(
+                    "The stream ended before the reply was complete"
+                )

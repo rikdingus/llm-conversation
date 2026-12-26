@@ -56,6 +56,31 @@ async def raise_for_status(resp: aiohttp.ClientResponse) -> None:
         raise ProviderError(f"HTTP {resp.status}")
 
 
+def raise_for_stream_error(event: Any) -> None:
+    """Raise if a stream event reports an error.
+
+    A stream starts with HTTP 200, so a failure halfway can only arrive as an
+    event: {"error": {...}} (OpenAI, Gemini) or {"object": "error", ...}.
+    """
+    if not isinstance(event, dict):
+        return
+    error = event.get("error")
+    if not error and event.get("object") == "error":
+        error = event
+    if not error:
+        return
+    if not isinstance(error, dict):
+        error = {"message": str(error)}
+    message = error.get("message") or "Provider stream error"
+    kind = " ".join(str(error.get(key, "")) for key in ("code", "status", "type"))
+    if any(
+        word in kind.lower()
+        for word in ("429", "rate_limit", "resource_exhausted", "overloaded")
+    ):
+        raise ProviderRateLimitError(message)
+    raise ProviderError(message)
+
+
 async def iter_sse_data(resp: aiohttp.ClientResponse) -> AsyncGenerator[str]:
     """Yield the data payloads of a server-sent events stream."""
     async for raw_line in resp.content:

@@ -14,6 +14,7 @@ from . import (
     ProviderClient,
     iter_sse_data,
     raise_for_status,
+    raise_for_stream_error,
 )
 
 GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
@@ -181,6 +182,7 @@ class GeminiClient(ProviderClient):
                 except json.JSONDecodeError:
                     LOGGER.debug("Could not parse Gemini SSE chunk: %s", data)
                     continue
+                raise_for_stream_error(chunk)
                 if usage := chunk.get("usageMetadata"):
                     if "candidatesTokenCount" in usage:
                         yield {
