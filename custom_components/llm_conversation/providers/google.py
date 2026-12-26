@@ -12,8 +12,11 @@ from . import (
     DEFAULT_TIMEOUT,
     STREAM_TIMEOUT,
     ProviderClient,
+    ProviderConnectionError,
+    ProviderError,
     iter_sse_data,
     raise_for_status,
+    raise_for_stream_error,
 )
 
 GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
@@ -174,6 +177,7 @@ class GeminiClient(ProviderClient):
         ) as resp:
             await raise_for_status(resp)
             role_sent = False
+            finished = False
             tool_index = 0
             async for data in iter_sse_data(resp):
                 try:
@@ -181,6 +185,9 @@ class GeminiClient(ProviderClient):
                 except json.JSONDecodeError:
                     LOGGER.debug("Could not parse Gemini SSE chunk: %s", data)
                     continue
+                raise_for_stream_error(chunk)
+                if reason := (chunk.get("promptFeedback") or {}).get("blockReason"):
+                    raise ProviderError(f"Gemini blocked the question: {reason}")
                 if usage := chunk.get("usageMetadata"):
                     if "candidatesTokenCount" in usage:
                         yield {
@@ -221,6 +228,7 @@ class GeminiClient(ProviderClient):
                             tool_index += 1
                     finish_reason = candidate.get("finishReason")
                     if finish_reason:
+                        finished = True
                         if has_function_calls:
                             yield {"finish_reason": "tool_calls"}
                             yield {"tool_calls_done": True}
@@ -228,3 +236,7 @@ class GeminiClient(ProviderClient):
                             yield {"finish_reason": "length"}
                         else:
                             yield {"finish_reason": "stop"}
+            if not finished:
+                raise ProviderConnectionError(
+                    "The stream ended before the reply was complete"
+                )

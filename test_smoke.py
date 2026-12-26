@@ -683,4 +683,42 @@ for error_type, expected_error, expected_message in [
 
 print("TEST 17 OK: Anthropic mid-stream errors and entity translation are reported")
 
+# ---- Test 18: the same for Mistral, GitHub Models and Gemini ----
+half_openai = 'data: {"choices":[{"delta":{"role":"assistant","content":"Half antw"}}]}'
+half_tool = (
+    'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":'
+    '{"name":"HassTurnOff","arguments":"{\\"name\\":\\"woonka"}}]}}]}'
+)
+half_gemini = 'data: {"candidates":[{"content":{"parts":[{"text":"Half antw"}]}}]}'
+rate_limited = "Rate limited by the provider"
+failed = "Error talking to the provider"
+disconnected = "Error connecting to the provider"
+for provider, lines, expected_message in [
+    ("mistral", [half_openai, 'data: {"error":{"message":"busy","type":"server_error"}}'], failed),
+    ("mistral", [half_openai, 'data: {"error":{"message":"slow down","code":429}}'], rate_limited),
+    ("mistral", [half_openai, 'data: {"error":"stream failed"}'], failed),
+    ("mistral", [half_openai, 'data: {"object":"error","message":"busy","type":"internal_server_error"}'], failed),
+    ("mistral", [half_openai, 'data: {"choices":[{"delta":{},"finish_reason":"error"}]}'], failed),
+    ("mistral", [half_openai], disconnected),
+    ("mistral", [half_tool], disconnected),
+    ("gemini", [half_gemini, 'data: {"error":{"code":503,"message":"busy","status":"UNAVAILABLE"}}'], failed),
+    ("gemini", [half_gemini, 'data: {"error":{"code":429,"message":"quota","status":"RESOURCE_EXHAUSTED"}}'], rate_limited),
+    ("gemini", [half_gemini], disconnected),
+    ("gemini", ['data: {"promptFeedback":{"blockReason":"SAFETY"}}'], failed),
+]:
+    if provider == "mistral":
+        error_client = mistral_mod.MistralClient(FakeSession(lines), "key")
+    else:
+        error_client = google_mod.GeminiClient(FakeSession(lines), "key")
+    chat_log = FakeChatLog()
+    try:
+        asyncio.run(ErrorEntity(error_client)._async_handle_chat_log(chat_log))
+    except HomeAssistantError as err:
+        assert str(err) == expected_message, (lines[-1], str(err))
+    else:
+        raise AssertionError(f"{provider} must report: {lines[-1]}")
+    assert not any("tool_calls" in delta for delta in chat_log.live_deltas), "a half tool call must never run"
+
+print("TEST 18 OK: Mistral and Gemini mid-stream errors are reported")
+
 print("ALL SMOKE TESTS PASSED")
