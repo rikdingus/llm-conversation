@@ -207,6 +207,7 @@ sys.modules["llm_conversation"] = pkg
 
 const = importlib.import_module("llm_conversation.const")
 entity_mod = importlib.import_module("llm_conversation.entity")
+provider_mod = importlib.import_module("llm_conversation.providers")
 anthropic_mod = importlib.import_module("llm_conversation.providers.anthropic")
 google_mod = importlib.import_module("llm_conversation.providers.google")
 openai_mod = importlib.import_module("llm_conversation.providers.openai_compat")
@@ -619,5 +620,26 @@ empty_result = asyncio.run(
 )
 assert empty_result.result == SpeechResultState.ERROR and empty_result.text is None
 print("TEST 16 OK: empty transcription -> STT error")
+
+# ---- Test 17: Anthropic mid-stream errors must not look like success ----
+for error_type, expected_error in [
+    ("overloaded_error", provider_mod.ProviderRateLimitError),
+    ("api_error", provider_mod.ProviderError),
+]:
+    sse_error = [
+        'data: {"type":"message_start","message":{"role":"assistant"}}',
+        'data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Half antw"}}',
+        'data: {"type":"error","error":{"type":"' + error_type + '","message":"stream failed"}}',
+    ]
+    error_client = anthropic_mod.AnthropicClient(FakeSession(sse_error), "key")
+    try:
+        asyncio.run(collect(error_client.async_stream_chat(payload)))
+    except provider_mod.ProviderError as err:
+        assert isinstance(err, expected_error), type(err)
+        assert "stream failed" in str(err)
+    else:
+        raise AssertionError(f"Anthropic {error_type} must not look like success")
+
+print("TEST 17 OK: Anthropic mid-stream errors are reported")
 
 print("ALL SMOKE TESTS PASSED")

@@ -11,6 +11,8 @@ from . import (
     DEFAULT_TIMEOUT,
     STREAM_TIMEOUT,
     ProviderClient,
+    ProviderError,
+    ProviderRateLimitError,
     iter_sse_data,
     raise_for_status,
 )
@@ -217,7 +219,14 @@ class AnthropicClient(ProviderClient):
                     LOGGER.debug("Could not parse Anthropic SSE chunk: %s", data)
                     continue
                 event_type = event.get("type")
-                if event_type == "message_start":
+                if event_type == "error":
+                    error = event.get("error") or {}
+                    error_type = error.get("type")
+                    message = error.get("message") or "Anthropic stream error"
+                    if error_type in {"overloaded_error", "rate_limit_error"}:
+                        raise ProviderRateLimitError(message)
+                    raise ProviderError(message)
+                elif event_type == "message_start":
                     usage = (event.get("message") or {}).get("usage") or {}
                     input_tokens = (
                         usage.get("input_tokens", 0)
