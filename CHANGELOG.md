@@ -9,9 +9,10 @@ Newest version first.
   HTTP 200, so a provider that fails later can only say so inside the
   stream. Claude, Mistral, GitHub Models and Gemini error events were
   skipped, and a failed reply looked like a complete one.
-- Mistral and GitHub Models: a stream that just stops (no finish reason and
-  no `[DONE]`) is an error too. Before, a half-received tool call could
-  still be run with incomplete arguments.
+- Mistral, GitHub Models and Gemini: a stream that just stops (no finish
+  reason and no `[DONE]`) is an error too. Before, a half-received tool
+  call could still be run with incomplete arguments.
+- Gemini: a blocked question is reported instead of giving an empty reply.
 
 ## 2.2.2
 

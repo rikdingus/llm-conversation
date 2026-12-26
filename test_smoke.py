@@ -703,6 +703,8 @@ for provider, lines, expected_message in [
     ("mistral", [half_tool], disconnected),
     ("gemini", [half_gemini, 'data: {"error":{"code":503,"message":"busy","status":"UNAVAILABLE"}}'], failed),
     ("gemini", [half_gemini, 'data: {"error":{"code":429,"message":"quota","status":"RESOURCE_EXHAUSTED"}}'], rate_limited),
+    ("gemini", [half_gemini], disconnected),
+    ("gemini", ['data: {"promptFeedback":{"blockReason":"SAFETY"}}'], failed),
 ]:
     if provider == "mistral":
         error_client = mistral_mod.MistralClient(FakeSession(lines), "key")
