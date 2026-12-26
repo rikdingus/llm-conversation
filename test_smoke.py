@@ -622,9 +622,39 @@ assert empty_result.result == SpeechResultState.ERROR and empty_result.text is N
 print("TEST 16 OK: empty transcription -> STT error")
 
 # ---- Test 17: Anthropic mid-stream errors must not look like success ----
-for error_type, expected_error in [
-    ("overloaded_error", provider_mod.ProviderRateLimitError),
-    ("api_error", provider_mod.ProviderError),
+class FakeChatLog:
+    def __init__(self):
+        self.content = [Content("user", "Hallo")]
+        self.llm_api = None
+        self.unresponded_tool_results = []
+        self.live_deltas = []
+
+    def async_add_delta_content_stream(self, entity_id, stream):
+        async def generate():
+            async for delta in stream:
+                self.live_deltas.append(delta)
+                yield delta
+        return generate()
+
+
+class ErrorEntity:
+    _async_handle_chat_log = entity_mod.LLMConversationBaseEntity._async_handle_chat_log
+    _transform_stream = entity_mod.LLMConversationBaseEntity._transform_stream
+    _trace_usage = staticmethod(entity_mod.LLMConversationBaseEntity._trace_usage)
+    _flush_tool_calls = staticmethod(entity_mod.LLMConversationBaseEntity._flush_tool_calls)
+    entity_id = "conversation.test"
+    hass = object()
+
+    def __init__(self, client):
+        self.entry = FakeEntry()
+        self.entry.data = {"provider": "anthropic"}
+        self.entry.options = {"chat_model": "claude-sonnet-5-5"}
+        self.entry.runtime_data = client
+
+
+for error_type, expected_error, expected_message in [
+    ("overloaded_error", provider_mod.ProviderRateLimitError, "Rate limited by the provider"),
+    ("api_error", provider_mod.ProviderError, "Error talking to the provider"),
 ]:
     sse_error = [
         'data: {"type":"message_start","message":{"role":"assistant"}}',
@@ -635,11 +665,22 @@ for error_type, expected_error in [
     try:
         asyncio.run(collect(error_client.async_stream_chat(payload)))
     except provider_mod.ProviderError as err:
-        assert isinstance(err, expected_error), type(err)
+        assert type(err) is expected_error, type(err)
         assert "stream failed" in str(err)
     else:
         raise AssertionError(f"Anthropic {error_type} must not look like success")
 
-print("TEST 17 OK: Anthropic mid-stream errors are reported")
+    entity_client = anthropic_mod.AnthropicClient(FakeSession(sse_error), "key")
+    chat_log = FakeChatLog()
+    try:
+        asyncio.run(ErrorEntity(entity_client)._async_handle_chat_log(chat_log))
+    except HomeAssistantError as err:
+        assert str(err) == expected_message, str(err)
+        assert type(err.__cause__) is expected_error, type(err.__cause__)
+    else:
+        raise AssertionError(f"Entity must report Anthropic {error_type}")
+    assert any(delta.get("content") == "Half antw" for delta in chat_log.live_deltas)
+
+print("TEST 17 OK: Anthropic mid-stream errors and entity translation are reported")
 
 print("ALL SMOKE TESTS PASSED")
